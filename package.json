@@ -1,19 +1,42 @@
 {
   "name": "@striderlabs/mcp-betterhelp",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "MCP server connector for BetterHelp — online therapy platform, find therapists, manage sessions via browser automation",
   "main": "dist/index.js",
-  "bin": { "mcp-betterhelp": "dist/index.js" },
+  "bin": {
+    "mcp-betterhelp": "dist/index.js"
+  },
   "scripts": {
     "build": "esbuild src/index.ts --bundle --platform=node --target=node18 --outfile=dist/index.js --external:playwright",
     "pack": "npm run build && npm pack",
     "start": "node dist/index.js"
   },
-  "keywords": ["mcp", "betterhelp", "therapy", "mental-health", "telehealth", "ai-agent", "modelcontextprotocol"],
+  "keywords": [
+    "mcp",
+    "betterhelp",
+    "therapy",
+    "mental-health",
+    "telehealth",
+    "ai-agent",
+    "modelcontextprotocol"
+  ],
   "author": "StriderLabs",
   "license": "MIT",
-  "repository": { "type": "git", "url": "git+https://github.com/markswendsen-code/mcp-betterhelp.git" },
-  "dependencies": { "@modelcontextprotocol/sdk": "^1.0.0", "playwright": "^1.40.0" },
-  "devDependencies": { "@types/node": "^20.0.0", "esbuild": "^0.20.0", "typescript": "^5.0.0" },
-  "files": ["dist/", "README.md"]
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/markswendsen-code/mcp-betterhelp.git"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "playwright": "^1.40.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "esbuild": "^0.20.0",
+    "typescript": "^5.0.0"
+  },
+  "files": [
+    "dist/",
+    "README.md"
+  ]
 }

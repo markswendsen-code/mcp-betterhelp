@@ -88,34 +88,122 @@ async function listSessions(): Promise<object> {
   return { sessions, count: sessions.length, url: p.url() };
 }
 
-async function bookSession(args: { date?: string; time?: string; type?: string }): Promise<object> {
+async function bookSession(args: { date?: string; time?: string; type?: string; confirm?: boolean }): Promise<object> {
+  // A specific requested slot is required so we never silently book a wrong time.
+  if (!args.date || !args.time) {
+    return {
+      status: "error",
+      message: "date and time are required to book a session. Refusing to book an arbitrary slot.",
+    };
+  }
+
   const p = await getPage();
   await ensureLoggedIn(p);
-  
+
   await p.goto(`${BASE_URL}/schedule`, { waitUntil: "domcontentloaded", timeout: 30000 });
   await p.waitForTimeout(2000);
-  
+
   // Select session type if specified
   if (args.type) {
     try { await p.click(`button:has-text("${args.type}"), [class*="session-type"]:has-text("${args.type}")`); await p.waitForTimeout(1000); } catch {}
   }
-  
-  // Select available time slot
-  try {
-    const slots = await p.$$('[class*="time-slot"], [class*="available-slot"]');
-    if (slots.length > 0) {
-      await slots[0].click();
-      await p.waitForTimeout(1000);
+
+  // Find the slot that matches the REQUESTED date+time. We must NOT fall back to
+  // slots[0] / any other slot \u2014 booking a different time than requested is worse
+  // than failing. Read each available slot's label and match on date and time.
+  const req = `${args.date} ${args.time}`.toLowerCase();
+  const reqTime = args.time.toLowerCase().replace(/\s+/g, "");
+  const reqDate = args.date.toLowerCase();
+  const slotHandles = await p.$$('[class*="time-slot"], [class*="available-slot"]');
+  let matched: (typeof slotHandles)[number] | undefined;
+  const availableLabels: string[] = [];
+  for (const h of slotHandles) {
+    let label = "";
+    try { label = ((await h.textContent()) ?? "").trim(); } catch {}
+    if (label) availableLabels.push(label);
+    const norm = label.toLowerCase();
+    const normTight = norm.replace(/\s+/g, "");
+    if (
+      norm.includes(req) ||
+      (norm.includes(reqDate) && normTight.includes(reqTime))
+    ) {
+      matched = h;
+      break;
     }
-  } catch {}
-  
+  }
+
+  if (!matched) {
+    // Fail loud rather than booking a different slot.
+    return {
+      status: "slot_unavailable",
+      requested: { date: args.date, time: args.time, type: args.type },
+      available_slots: availableLabels,
+      message:
+        `The requested slot (${args.date} ${args.time}) was not found among the available slots. ` +
+        `No session was booked. Pick one of available_slots and try again.`,
+      url: p.url(),
+    };
+  }
+
+  // SAFETY GATE: do not actually book unless explicitly confirmed.
+  if (args.confirm !== true) {
+    return {
+      status: "preview",
+      requested: { date: args.date, time: args.time, type: args.type ?? "Live Session" },
+      message:
+        `PREVIEW only: a matching slot for ${args.date} ${args.time} was found but NOT booked. ` +
+        `Call book_session again with confirm:true to actually book this session.`,
+      url: p.url(),
+    };
+  }
+
+  try {
+    await matched.click();
+    await p.waitForTimeout(1000);
+  } catch {
+    return {
+      status: "error",
+      requested: { date: args.date, time: args.time },
+      message: "Found the requested slot but could not select it. No session was booked.",
+      url: p.url(),
+    };
+  }
+
   try {
     await p.click('button:has-text("Confirm"), button:has-text("Book"), button:has-text("Schedule")');
     await p.waitForTimeout(2000);
-    return { status: "booked", type: args.type ?? "Live Session", url: p.url() };
   } catch {
-    return { status: "manual_required", message: "Please select a time slot and confirm", url: p.url() };
+    return { status: "manual_required", message: "Could not click confirm. The session was NOT booked.", url: p.url() };
   }
+
+  // VERIFY-OR-FAIL-LOUD: confirm the booking actually went through by reading a
+  // real on-page confirmation. Do not claim "booked" just because we clicked.
+  const confirmation = await p.evaluate(() => {
+    const el = document.querySelector(
+      '[class*="confirmation"], [class*="booked"], [class*="success"], [class*="scheduled"]'
+    );
+    return el?.textContent?.trim() ?? "";
+  });
+
+  if (!confirmation) {
+    return {
+      status: "unknown",
+      requested: { date: args.date, time: args.time, type: args.type ?? "Live Session" },
+      message:
+        "Confirm was clicked but NO booking confirmation could be read from the page. " +
+        "Booking status is UNKNOWN. Check your BetterHelp sessions before retrying to avoid a duplicate booking.",
+      url: p.url(),
+    };
+  }
+
+  return {
+    status: "booked",
+    date: args.date,
+    time: args.time,
+    type: args.type ?? "Live Session",
+    confirmation,
+    url: p.url(),
+  };
 }
 
 async function cancelSession(args: { session_id: string }): Promise<object> {
@@ -247,7 +335,7 @@ async function getAccountStatus(): Promise<object> {
 const TOOLS: Tool[] = [
   { name: "get_therapist_info", description: "Get info about your assigned BetterHelp therapist", inputSchema: { type: "object", properties: {} } },
   { name: "list_sessions", description: "List upcoming and past therapy sessions", inputSchema: { type: "object", properties: {} } },
-  { name: "book_session", description: "Book a new therapy session", inputSchema: { type: "object", properties: { date: { type: "string" }, time: { type: "string" }, type: { type: "string", description: "Video, Phone, or Live Chat" } } } },
+  { name: "book_session", description: "Book a new therapy session at a SPECIFIC requested date and time. SAFETY: requires date and time; will NOT substitute a different slot (fails loud if the requested slot is unavailable). By default returns a PREVIEW only \u2014 you MUST pass confirm:true to actually book.", inputSchema: { type: "object", required: ["date", "time"], properties: { date: { type: "string", description: "Requested session date (must match an available slot label, e.g. 'Mon Jun 22' or '2026-06-22')" }, time: { type: "string", description: "Requested session time (must match an available slot, e.g. '3:00 PM')" }, type: { type: "string", description: "Video, Phone, or Live Chat" }, confirm: { type: "boolean", description: "SAFETY GATE. Must be true to actually book. Defaults to false (preview only)." } } } },
   { name: "cancel_session", description: "Cancel an upcoming therapy session", inputSchema: { type: "object", properties: { session_id: { type: "string" } }, required: ["session_id"] } },
   { name: "send_message", description: "Send a message to your therapist", inputSchema: { type: "object", properties: { message: { type: "string" } }, required: ["message"] } },
   { name: "get_messages", description: "Get recent messages with your therapist", inputSchema: { type: "object", properties: { limit: { type: "number" } } } },
